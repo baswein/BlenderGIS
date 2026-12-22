@@ -94,8 +94,10 @@ logger.addHandler(logHandler)
 logger.setLevel(logging.DEBUG)
 logger.info('###### Starting new Blender session : {}'.format(datetime.now().strftime('%Y-%m-%d %H:%M:%S')))
 
+_ADDON_DIR = os.path.dirname(os.path.abspath(__file__))
+
 def _excepthook(exc_type, exc_value, exc_traceback):
-	if 'BlenderGIS' in exc_traceback.tb_frame.f_code.co_filename:
+	if exc_traceback and _ADDON_DIR in os.path.abspath(exc_traceback.tb_frame.f_code.co_filename):
 		logger.error("Uncaught exception", exc_info=(exc_type, exc_value, exc_traceback))
 	sys.__excepthook__(exc_type, exc_value, exc_traceback)
 
