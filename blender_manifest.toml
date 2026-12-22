@@ -1,0 +1,15 @@
+schema_version = "1.0.0"
+
+id = "blendergis"
+version = "2.2.10"
+name = "BlenderGIS"
+tagline = "Bridge between Blender and geographic data (RDG fork)"
+maintainer = "baswein"
+type = "add-on"
+blender_version_min = "4.2.0"
+license = ["SPDX:GPL-3.0-or-later"]
+tags = ["Import-Export", "Add Mesh", "3D View"]
+
+[permissions]
+network = "Download basemaps, elevation data, and OpenStreetMap geometry"
+files = "Cache GIS tiles/DEMs and read/write geospatial files"

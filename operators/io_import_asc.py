@@ -24,7 +24,7 @@ from .utils import placeObj, adjust3Dview, showTextures, addTexture, getBBOX
 from .utils import rasterExtentToMesh, geoRastUVmap, setDisplacer
 from .utils import UNIT_ITEMS, getImportUnitFactors, drawUnitConversionLayout
 
-PKG, SUBPKG = __package__.split('.', maxsplit=1)
+PKG, SUBPKG = __package__.rsplit('.', maxsplit=1)
 
 
 class IMPORTGIS_OT_ascii_grid(Operator, ImportHelper):
