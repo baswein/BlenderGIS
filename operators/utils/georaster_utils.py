@@ -70,7 +70,7 @@ def _exportAsMesh(georaster, dx=0, dy=0, step=1, buildFaces=True, flat=False, su
 	return mesh
 
 
-def exportAsMesh(georaster, dx=0, dy=0, step=1, buildFaces=True, subset=False, reproj=None, flat=False):
+def exportAsMesh(georaster, dx=0, dy=0, step=1, buildFaces=True, subset=False, reproj=None, flat=False, xyFactor=1.0, zFactor=1.0):
 	if subset and georaster.subBoxGeo is None:
 		subset = False
 
@@ -101,9 +101,9 @@ def exportAsMesh(georaster, dx=0, dy=0, step=1, buildFaces=True, subset=False, r
 			if reproj is not None:
 				x, y = reproj.pt(x, y)
 
-			#shift
-			x -= dx
-			y -= dy
+			#shift and scale to meters
+			x = (x - dx) * xyFactor
+			y = (y - dy) * xyFactor
 
 			if flat:
 				z = 0
@@ -117,7 +117,7 @@ def exportAsMesh(georaster, dx=0, dy=0, step=1, buildFaces=True, subset=False, r
 			if z == georaster.noData:
 				nodata.append(v1)
 			else:
-				verts.append((x, y, z))
+				verts.append((x, y, z * zFactor if not flat else 0))
 				idxMap[v1] = len(verts) - 1
 
 				#build face from bottomright to topright (using only points already created)
@@ -137,7 +137,7 @@ def exportAsMesh(georaster, dx=0, dy=0, step=1, buildFaces=True, subset=False, r
 	return mesh
 
 
-def rasterExtentToMesh(name, rast, dx, dy, pxLoc='CORNER', reproj=None, subdivise=False):
+def rasterExtentToMesh(name, rast, dx, dy, pxLoc='CORNER', reproj=None, subdivise=False, xyFactor=1.0):
 	'''Build a new mesh that represent a georaster extent'''
 	#create mesh
 	bm = bmesh.new()
@@ -149,7 +149,7 @@ def rasterExtentToMesh(name, rast, dx, dy, pxLoc='CORNER', reproj=None, subdivis
 	if reproj is not None:
 		pts = reproj.pts(pts)
 	#build shifted flat 3d vertices
-	pts = [bm.verts.new((pt[0]-dx, pt[1]-dy, 0)) for pt in pts]#upper left to botton left (clockwise)
+	pts = [bm.verts.new(((pt[0] - dx) * xyFactor, (pt[1] - dy) * xyFactor, 0)) for pt in pts]#upper left to botton left (clockwise)
 	pts.reverse()#bottom left to upper left (anticlockwise --> face up)
 	bm.faces.new(pts)
 	#Create mesh from bmesh
@@ -158,7 +158,7 @@ def rasterExtentToMesh(name, rast, dx, dy, pxLoc='CORNER', reproj=None, subdivis
 	bm.free()
 	return mesh
 
-def geoRastUVmap(obj, uvLayer, rast, dx, dy, reproj=None):
+def geoRastUVmap(obj, uvLayer, rast, dx, dy, reproj=None, xyFactor=1.0):
 	'''uv map a georaster texture on a given mesh'''
 	mesh = obj.data
 	#Assign uv coords
@@ -168,7 +168,7 @@ def geoRastUVmap(obj, uvLayer, rast, dx, dy, reproj=None):
 			vertIdx = mesh.loops[i].vertex_index
 			pt = list(mesh.vertices[vertIdx].co)
 			#adjust coords against object location and shift values to retrieve original point coords
-			pt = (pt[0] + loc.x + dx, pt[1] + loc.y + dy)
+			pt = ((pt[0] + loc.x) / xyFactor + dx, (pt[1] + loc.y) / xyFactor + dy)
 			if reproj is not None:
 				pt = reproj.pt(*pt)
 			#Compute UV coords --> pourcent from image origin (bottom left)
@@ -180,7 +180,7 @@ def geoRastUVmap(obj, uvLayer, rast, dx, dy, reproj=None):
 			#uvLoop.uv = [u,v]
 			uvLayer.data[i].uv = [u,v]
 
-def setDisplacer(obj, rast, uvTxtLayer, mid=0, interpolation=False):
+def setDisplacer(obj, rast, uvTxtLayer, mid=0, interpolation=False, zFactor=1.0):
 	#Config displacer
 	displacer = obj.modifiers.new('DEM', type='DISPLACE')
 	demTex = bpy.data.textures.new('demText', type = 'IMAGE')
@@ -203,12 +203,12 @@ def setDisplacer(obj, rast, uvTxtLayer, mid=0, interpolation=False):
 	#>> Strength = 2^depth-1
 	if rast.depth < 32:
 		#8 or 16 bits unsigned values (signed int16 must be converted to float to be usuable)
-		displacer.strength = 2**rast.depth-1
+		displacer.strength = (2**rast.depth - 1) * zFactor
 	else:
 		#32 bits values
 		#with float raster, blender give directly raw float values(non normalied)
 		#so a texture value of 100 simply give a displacement of 100
-		displacer.strength = 1
+		displacer.strength = zFactor
 	bpy.ops.object.shade_smooth()
 	return displacer
 

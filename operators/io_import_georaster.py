@@ -36,20 +36,35 @@ from ..core.georaster import GeoRaster
 from .utils import bpyGeoRaster, exportAsMesh
 from .utils import placeObj, adjust3Dview, showTextures, addTexture, getBBOX
 from .utils import rasterExtentToMesh, geoRastUVmap, setDisplacer
+from .utils import UNIT_ITEMS, getImportUnitFactors, drawUnitConversionLayout
 
 from ..core import HAS_GDAL
 if HAS_GDAL:
 	from osgeo import gdal
 
-from ..core import XY as xy
+from ..core import XY as xy, BBOX
 from ..core.errors import OverlapError
 from ..core.proj import Reproj
 
 from bpy_extras.io_utils import ImportHelper #helper class defines filename and invoke() function which calls the file selector
-from bpy.props import StringProperty, BoolProperty, EnumProperty, IntProperty
+from bpy.props import StringProperty, BoolProperty, EnumProperty, IntProperty, FloatProperty
 from bpy.types import Operator
 
 PKG, SUBPKG = __package__.split('.', maxsplit=1)
+
+
+def _getRasterSubBox(obj, geoscn, xyFactor, rprjToRaster=None):
+	'''Compute object bounding box in raster CRS coordinates.'''
+	subBox = getBBOX.fromObj(obj)
+	if xyFactor != 1.0:
+		subBox = BBOX(
+			subBox.xmin / xyFactor, subBox.ymin / xyFactor,
+			subBox.xmax / xyFactor, subBox.ymax / xyFactor,
+		)
+	subBox = subBox.toGeo(geoscn)
+	if rprjToRaster is not None:
+		subBox = rprjToRaster.bbox(subBox)
+	return subBox
 
 class IMPORTGIS_OT_georaster(Operator, ImportHelper):
 	"""Import georeferenced raster (need world file)"""
@@ -143,6 +158,38 @@ class IMPORTGIS_OT_georaster(Operator, ImportHelper):
 
 	buildFaces: BoolProperty(name="Build faces", default=True, description='Build quad faces connecting pixel point cloud')
 
+	xyUnit: EnumProperty(
+			name="XY units",
+			description="Horizontal (X/Y) unit of coordinates in the scene CRS (keep Meters if reprojecting into a metric scene CRS)",
+			items=UNIT_ITEMS,
+			default='METER',
+			)
+	xyFactor: FloatProperty(
+			name="XY factor",
+			description="Multiply X/Y coordinates by this factor to convert to meters",
+			default=1.0,
+			min=1e-9,
+			precision=6,
+			)
+	separateZUnit: BoolProperty(
+			name="Different Z unit",
+			description="Use a different unit conversion factor for vertical (Z) elevation values",
+			default=False,
+			)
+	zUnit: EnumProperty(
+			name="Z units",
+			description="Vertical (Z) unit for DEM elevation values",
+			items=UNIT_ITEMS,
+			default='METER',
+			)
+	zFactor: FloatProperty(
+			name="Z factor",
+			description="Multiply Z elevation values by this factor to convert to meters",
+			default=1.0,
+			min=1e-9,
+			precision=6,
+			)
+
 	def draw(self, context):
 		#Function used by blender to draw the panel.
 		layout = self.layout
@@ -186,6 +233,8 @@ class IMPORTGIS_OT_georaster(Operator, ImportHelper):
 				else:
 					layout.label(text="There isn't georef mesh to refer")
 		#
+		drawUnitConversionLayout(layout, self, showXY=True, showZ=self.importMode in ('DEM', 'DEM_RAW'))
+		#
 		if geoscn.isPartiallyGeoref:
 			layout.prop(self, 'reprojection')
 			if self.reprojection:
@@ -219,6 +268,7 @@ class IMPORTGIS_OT_georaster(Operator, ImportHelper):
 			return {'CANCELLED'}
 
 		scale = geoscn.scale #TODO
+		xyFactor, zFactor = getImportUnitFactors(self, useXY=True, useZ=self.importMode in ('DEM', 'DEM_RAW'))
 
 		if geoscn.isGeoref:
 			dx, dy = geoscn.getOriginPrj()
@@ -266,12 +316,12 @@ class IMPORTGIS_OT_georaster(Operator, ImportHelper):
 					dx, dy = rprjToScene.pt(dx, dy)
 				geoscn.setOriginPrj(dx, dy)
 			#create a new mesh from raster extent
-			mesh = rasterExtentToMesh(name, rast, dx, dy, reproj=rprjToScene)
+			mesh = rasterExtentToMesh(name, rast, dx, dy, reproj=rprjToScene, xyFactor=xyFactor)
 			#place obj
 			obj = placeObj(mesh, name)
 			#UV mapping
 			uvTxtLayer = mesh.uv_layers.new(name='rastUVmap')# Add UV map texture layer
-			geoRastUVmap(obj, uvTxtLayer, rast, dx, dy, reproj=rprjToRaster)
+			geoRastUVmap(obj, uvTxtLayer, rast, dx, dy, reproj=rprjToRaster, xyFactor=xyFactor)
 			# Create material
 			mat = bpy.data.materials.new('rastMat')
 			# Add material to current object
@@ -300,11 +350,11 @@ class IMPORTGIS_OT_georaster(Operator, ImportHelper):
 				self.report({'ERROR'}, "Background image needs equal pixel size in map units in both x ans y axis")
 				return {'CANCELLED'}
 			#
-			trueSizeX = rast.geoSize.x
-			trueSizeY = rast.geoSize.y
+			trueSizeX = rast.geoSize.x * xyFactor
+			trueSizeY = rast.geoSize.y * xyFactor
 			ratio = rast.size.x / rast.size.y
 			if geoscn.isGeoref:
-				offx, offy = rast.center.x - dx, rast.center.y - dy
+				offx, offy = (rast.center.x - dx) * xyFactor, (rast.center.y - dy) * xyFactor
 			else:
 				dx, dy = rast.center.x, rast.center.y
 				geoscn.setOriginPrj(dx, dy)
@@ -324,7 +374,10 @@ class IMPORTGIS_OT_georaster(Operator, ImportHelper):
 			bkg.select_set(True)
 
 			if prefs.adjust3Dview:
-				adjust3Dview(context, rast.bbox)
+				bb = rast.bbox
+				if xyFactor != 1.0:
+					bb = BBOX(bb.xmin * xyFactor, bb.ymin * xyFactor, bb.xmax * xyFactor, bb.ymax * xyFactor)
+				adjust3Dview(context, bb)
 
 		######################################
 		if self.importMode == 'MESH':
@@ -337,9 +390,7 @@ class IMPORTGIS_OT_georaster(Operator, ImportHelper):
 			obj.select_set(True)
 			context.view_layer.objects.active = obj
 			# Compute projeted bbox (in geographic coordinates system)
-			subBox = getBBOX.fromObj(obj).toGeo(geoscn)
-			if rprj:
-				subBox = rprjToRaster.bbox(subBox)
+			subBox = _getRasterSubBox(obj, geoscn, xyFactor, rprjToRaster if rprj else None)
 			#Load raster
 			try:
 				rast = bpyGeoRaster(filePath, subBoxGeo=subBox)
@@ -355,7 +406,7 @@ class IMPORTGIS_OT_georaster(Operator, ImportHelper):
 			uvTxtLayer = mesh.uv_layers.new(name='rastUVmap')
 			uvTxtLayer.active = True
 			# UV mapping
-			geoRastUVmap(obj, uvTxtLayer, rast, dx, dy, reproj=rprjToRaster)
+			geoRastUVmap(obj, uvTxtLayer, rast, dx, dy, reproj=rprjToRaster, xyFactor=xyFactor)
 			# Add material and texture
 			mat = bpy.data.materials.new('rastMat')
 			obj.data.materials.append(mat)
@@ -376,9 +427,7 @@ class IMPORTGIS_OT_georaster(Operator, ImportHelper):
 				obj.select_set(True)
 				context.view_layer.objects.active = obj
 				# Compute projeted bbox (in geographic coordinates system)
-				subBox = getBBOX.fromObj(obj).toGeo(geoscn)
-				if rprj:
-					subBox = rprjToRaster.bbox(subBox)
+				subBox = _getRasterSubBox(obj, geoscn, xyFactor, rprjToRaster if rprj else None)
 			else:
 				subBox = None
 
@@ -401,17 +450,17 @@ class IMPORTGIS_OT_georaster(Operator, ImportHelper):
 						dx, dy = rprjToScene.pt(dx, dy)
 					geoscn.setOriginPrj(dx, dy)
 				if self.subdivision == 'mesh':#Mesh cut
-					mesh = exportAsMesh(grid, dx, dy, self.step, reproj=rprjToScene, flat=True)
+					mesh = exportAsMesh(grid, dx, dy, self.step, reproj=rprjToScene, flat=True, xyFactor=xyFactor)
 				else:
-					mesh = rasterExtentToMesh(name, grid, dx, dy, pxLoc='CENTER', reproj=rprjToScene) #use pixel center to avoid displacement glitch
+					mesh = rasterExtentToMesh(name, grid, dx, dy, pxLoc='CENTER', reproj=rprjToScene, xyFactor=xyFactor) #use pixel center to avoid displacement glitch
 				obj = placeObj(mesh, name)
-				subBox = getBBOX.fromObj(obj).toGeo(geoscn)
+				subBox = _getRasterSubBox(obj, geoscn, xyFactor)
 
 			# Add UV map texture layer
 			previousUVmapIdx = mesh.uv_layers.active_index
 			uvTxtLayer = mesh.uv_layers.new(name='demUVmap')
 			#UV mapping
-			geoRastUVmap(obj, uvTxtLayer, grid, dx, dy, reproj=rprjToRaster)
+			geoRastUVmap(obj, uvTxtLayer, grid, dx, dy, reproj=rprjToRaster, xyFactor=xyFactor)
 			#Restore previous uv map
 			if previousUVmapIdx != -1:
 				mesh.uv_layers.active_index = previousUVmapIdx
@@ -423,7 +472,7 @@ class IMPORTGIS_OT_georaster(Operator, ImportHelper):
 					subsurf.levels = 6
 					subsurf.render_levels = 6
 			#Set displacer
-			dsp = setDisplacer(obj, grid, uvTxtLayer, interpolation=self.demInterpolation)
+			dsp = setDisplacer(obj, grid, uvTxtLayer, interpolation=self.demInterpolation, zFactor=zFactor)
 
 		######################################
 		if self.importMode == 'DEM_RAW':
@@ -436,9 +485,7 @@ class IMPORTGIS_OT_georaster(Operator, ImportHelper):
 					return {'CANCELLED'}
 				# Get choosen object
 				obj = scn.objects[int(self.objectsLst)]
-				subBox = getBBOX.fromObj(obj).toGeo(geoscn)
-				if rprj:
-					subBox = rprjToRaster.bbox(subBox)
+				subBox = _getRasterSubBox(obj, geoscn, xyFactor, rprjToRaster if rprj else None)
 
 			# Load raster
 			try:
@@ -456,7 +503,7 @@ class IMPORTGIS_OT_georaster(Operator, ImportHelper):
 				if rprj:
 					dx, dy = rprjToScene.pt(dx, dy)
 				geoscn.setOriginPrj(dx, dy)
-			mesh = exportAsMesh(grid, dx, dy, self.step, reproj=rprjToScene, subset=self.clip, flat=False, buildFaces=self.buildFaces)
+			mesh = exportAsMesh(grid, dx, dy, self.step, reproj=rprjToScene, subset=self.clip, flat=False, buildFaces=self.buildFaces, xyFactor=xyFactor, zFactor=zFactor)
 			obj = placeObj(mesh, name)
 			#grid.unload()
 

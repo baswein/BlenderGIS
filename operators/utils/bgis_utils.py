@@ -6,6 +6,59 @@ from bpy_extras.view3d_utils import region_2d_to_location_3d, region_2d_to_vecto
 
 from ...core import BBOX
 
+UNIT_ITEMS = [
+	('METER', 'Meters (1.0)', 'Coordinates/values are in meters (no conversion)'),
+	('FT', 'International Foot (0.3048)', 'Convert international feet to meters (× 0.3048)'),
+	('US_FT', 'US Survey Foot (0.3048006)', 'Convert US survey feet to meters (× 1200/3937)'),
+	('CUSTOM', 'Custom', 'Specify a custom conversion factor to meters'),
+]
+
+UNIT_TO_METERS = {
+	'METER': 1.0,
+	'FT': 0.3048,
+	'US_FT': 1200.0 / 3937.0,
+}
+
+
+def getUnitFactor(unitMode, customFactor=1.0):
+	'''Return the multiplicative factor to convert a value to meters.'''
+	if unitMode == 'CUSTOM':
+		return customFactor
+	return UNIT_TO_METERS.get(unitMode, 1.0)
+
+
+def getImportUnitFactors(op, useXY=True, useZ=True):
+	'''Resolve (xyFactor, zFactor) from operator unit properties.'''
+	xyFactor = getUnitFactor(op.xyUnit, op.xyFactor) if useXY else 1.0
+	if not useZ:
+		zFactor = 1.0
+	elif not useXY or op.separateZUnit:
+		zFactor = getUnitFactor(op.zUnit, op.zFactor)
+	else:
+		zFactor = xyFactor
+	return xyFactor, zFactor
+
+
+def drawUnitConversionLayout(layout, op, showXY=True, showZ=True):
+	'''Draw unit preset and custom conversion factor controls.'''
+	if showXY:
+		row = layout.row(align=True)
+		split = row.split(factor=0.35, align=True)
+		split.label(text='XY units:' if showZ else 'Units:')
+		split.prop(op, 'xyUnit', text='')
+		if op.xyUnit == 'CUSTOM':
+			layout.prop(op, 'xyFactor', text='XY factor')
+	if showZ:
+		if showXY:
+			layout.prop(op, 'separateZUnit')
+		if not showXY or op.separateZUnit:
+			row = layout.row(align=True)
+			split = row.split(factor=0.35, align=True)
+			split.label(text='Z units:')
+			split.prop(op, 'zUnit', text='')
+			if op.zUnit == 'CUSTOM':
+				layout.prop(op, 'zFactor', text='Z factor')
+
 def isTopView(context):
 	if context.area.type == 'VIEW_3D':
 		reg3d = context.region_data
