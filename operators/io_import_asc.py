@@ -11,7 +11,7 @@ import logging
 log = logging.getLogger(__name__)
 
 from bpy_extras.io_utils import ImportHelper #helper class defines filename and invoke() function which calls the file selector
-from bpy.props import StringProperty, BoolProperty, EnumProperty, IntProperty
+from bpy.props import StringProperty, BoolProperty, EnumProperty, IntProperty, FloatProperty
 from bpy.types import Operator
 
 from ..core.proj import Reproj
@@ -22,6 +22,7 @@ from ..prefs import PredefCRS
 from .utils import bpyGeoRaster as GeoRaster
 from .utils import placeObj, adjust3Dview, showTextures, addTexture, getBBOX
 from .utils import rasterExtentToMesh, geoRastUVmap, setDisplacer
+from .utils import UNIT_ITEMS, getImportUnitFactors, drawUnitConversionLayout
 
 PKG, SUBPKG = __package__.split('.', maxsplit=1)
 
@@ -76,12 +77,45 @@ class IMPORTGIS_OT_ascii_grid(Operator, ImportHelper):
         default = True,
     )
 
+    xyUnit: EnumProperty(
+        name = "XY units",
+        description = "Horizontal (X/Y) unit of coordinates in the scene CRS (keep Meters if reprojecting into a metric scene CRS)",
+        items = UNIT_ITEMS,
+        default = 'METER',
+    )
+    xyFactor: FloatProperty(
+        name = "XY factor",
+        description = "Multiply X/Y coordinates by this factor to convert to meters",
+        default = 1.0,
+        min = 1e-9,
+        precision = 6,
+    )
+    separateZUnit: BoolProperty(
+        name = "Different Z unit",
+        description = "Use a different unit conversion factor for vertical (Z) elevation values",
+        default = False,
+    )
+    zUnit: EnumProperty(
+        name = "Z units",
+        description = "Vertical (Z) unit for DEM elevation values",
+        items = UNIT_ITEMS,
+        default = 'METER',
+    )
+    zFactor: FloatProperty(
+        name = "Z factor",
+        description = "Multiply Z elevation values by this factor to convert to meters",
+        default = 1.0,
+        min = 1e-9,
+        precision = 6,
+    )
+
     def draw(self, context):
         #Function used by blender to draw the panel.
         layout = self.layout
         layout.prop(self, 'importMode')
         layout.prop(self, 'step')
         layout.prop(self, 'newlines')
+        drawUnitConversionLayout(layout, self, showXY=True, showZ=True)
 
         row = layout.row(align=True)
         split = row.split(factor=0.35, align=True)
@@ -162,6 +196,7 @@ class IMPORTGIS_OT_ascii_grid(Operator, ImportHelper):
         if geoscn.isGeoref:
             dx, dy = geoscn.getOriginPrj()
         scale = geoscn.scale #TODO
+        xyFactor, zFactor = getImportUnitFactors(self, useXY=True, useZ=True)
         if not geoscn.hasCRS:
             try:
                 geoscn.crs = self.fileCRS
@@ -257,8 +292,9 @@ class IMPORTGIS_OT_ascii_grid(Operator, ImportHelper):
                         # reproject world-space source coordinate, then transform back to target local-space
                         pt = rprjToScene.pt(pt[0] + reprojection['from'].x, pt[1] + reprojection['from'].y)
                         pt = (pt[0] - reprojection['to'].x, pt[1] - reprojection['to'].y)
+                    pt = (pt[0] * xyFactor, pt[1] * xyFactor)
                     try:
-                        vertices.append(pt + (float(coldata[x]),))
+                        vertices.append(pt + (float(coldata[x]) * zFactor,))
                     except ValueError as e:
                         log.error('Value "{val}" in row {row}, column {col} could not be converted to a float.'.format(val=coldata[x], row=nrows-y, col=x))
                         self.report({'ERROR'}, 'Cannot convert value to float')
@@ -279,7 +315,7 @@ class IMPORTGIS_OT_ascii_grid(Operator, ImportHelper):
         # Create mesh
         me = bpy.data.meshes.new(name)
         ob = bpy.data.objects.new(name, me)
-        ob.location = (reprojection['to'].x - dx, reprojection['to'].y - dy, 0)
+        ob.location = ((reprojection['to'].x - dx) * xyFactor, (reprojection['to'].y - dy) * xyFactor, 0)
 
         # Link object to scene and make active
         scn = bpy.context.scene

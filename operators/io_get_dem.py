@@ -143,7 +143,9 @@ class IMPORTGIS_OT_dem_query(Operator):
 			rastCRS = 'EPSG:4326',
 			importMode = 'DEM',
 			subdivision = 'subsurf',
-			demInterpolation = True)
+			demInterpolation = True,
+			xyUnit = 'METER',
+			separateZUnit = False)
 		else:
 			bpy.ops.importgis.georaster(
 			'EXEC_DEFAULT',
@@ -156,7 +158,9 @@ class IMPORTGIS_OT_dem_query(Operator):
 			demOnMesh = True,
 			objectsLst = [str(i) for i, obj in enumerate(scn.collection.all_objects) if obj.name == bpy.context.active_object.name][0],
 			clip = False,
-			fillNodata = False)
+			fillNodata = False,
+			xyUnit = 'METER',
+			separateZUnit = False)
 
 		bbox = getBBOX.fromScn(scn)
 		adjust3Dview(context, bbox, zoomToSelect=False)

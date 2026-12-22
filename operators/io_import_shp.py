@@ -1,7 +1,7 @@
 # -*- coding:utf-8 -*-
 import os, sys, time
 import bpy
-from bpy.props import StringProperty, BoolProperty, EnumProperty, IntProperty
+from bpy.props import StringProperty, BoolProperty, EnumProperty, IntProperty, FloatProperty
 from bpy.types import Operator
 import bmesh
 import math
@@ -19,6 +19,7 @@ from ..core.proj import Reproj
 from ..core.utils import perf_clock
 
 from .utils import adjust3Dview, getBBOX, DropToGround
+from .utils import UNIT_ITEMS, getImportUnitFactors, drawUnitConversionLayout
 
 PKG, SUBPKG = __package__.split('.', maxsplit=1)
 
@@ -203,6 +204,38 @@ class IMPORTGIS_OT_shapefile_props_dialog(Operator):
 		description = "Choose field",
 		items = listFields )
 
+	xyUnit: EnumProperty(
+		name="XY units",
+		description="Horizontal (X/Y) unit of coordinates in the scene CRS (keep Meters if reprojecting into a metric scene CRS)",
+		items=UNIT_ITEMS,
+		default='METER',
+		)
+	xyFactor: FloatProperty(
+		name="XY factor",
+		description="Multiply X/Y coordinates by this factor to convert to meters",
+		default=1.0,
+		min=1e-9,
+		precision=6,
+		)
+	separateZUnit: BoolProperty(
+		name="Different Z unit",
+		description="Use a different unit conversion factor for vertical (Z) elevation/extrusion values",
+		default=False,
+		)
+	zUnit: EnumProperty(
+		name="Z units",
+		description="Vertical (Z) unit for elevation and extrusion values",
+		items=UNIT_ITEMS,
+		default='METER',
+		)
+	zFactor: FloatProperty(
+		name="Z factor",
+		description="Multiply Z elevation/extrusion values by this factor to convert to meters",
+		default=1.0,
+		min=1e-9,
+		precision=6,
+		)
+
 
 	def draw(self, context):
 		#Function used by blender to draw the panel.
@@ -230,6 +263,9 @@ class IMPORTGIS_OT_shapefile_props_dialog(Operator):
 			self.useFieldName = False
 		if self.separateObjects and self.useFieldName:
 			layout.prop(self, 'fieldObjName')
+		#
+		hasZ = (self.vertsElevSource in ('GEOM', 'FIELD')) or self.useFieldExtrude
+		drawUnitConversionLayout(layout, self, showXY=True, showZ=hasZ)
 		#
 		geoscn = GeoScene()
 		#geoscnPrefs = context.preferences.addons['geoscene'].preferences
@@ -284,10 +320,13 @@ class IMPORTGIS_OT_shapefile_props_dialog(Operator):
 		else:
 			shpCRS = self.shpCRS
 
+		hasZ = (self.vertsElevSource in ('GEOM', 'FIELD')) or self.useFieldExtrude
+		xyFactor, zFactor = getImportUnitFactors(self, useXY=True, useZ=hasZ)
+
 		try:
 			bpy.ops.importgis.shapefile('INVOKE_DEFAULT', filepath=self.filepath, shpCRS=shpCRS, elevSource=self.vertsElevSource,
 				fieldElevName=elevField, objElevName=objElevName, fieldExtrudeName=extrudField, fieldObjName=nameField,
-				extrusionAxis=self.extrusionAxis, separateObjects=self.separateObjects)
+				extrusionAxis=self.extrusionAxis, separateObjects=self.separateObjects, xyFactor=xyFactor, zFactor=zFactor)
 		except Exception as e:
 			log.error('Shapefile import fails', exc_info=True)
 			self.report({'ERROR'}, 'Shapefile import fails, check logs.')
@@ -328,6 +367,20 @@ class IMPORTGIS_OT_shapefile(Operator):
 			name="Separate objects",
 			description="Import to separate objects instead one large object",
 			default=False
+			)
+	xyFactor: FloatProperty(
+			name="XY factor",
+			description="Multiply X/Y coordinates by this factor to convert to meters",
+			default=1.0,
+			min=1e-9,
+			precision=6,
+			)
+	zFactor: FloatProperty(
+			name="Z factor",
+			description="Multiply Z elevation/extrusion values by this factor to convert to meters",
+			default=1.0,
+			min=1e-9,
+			precision=6,
 			)
 
 	@classmethod
@@ -425,6 +478,8 @@ class IMPORTGIS_OT_shapefile(Operator):
 			return {'CANCELLED'}
 
 		scale = geoscn.scale #TODO
+		xyFactor = self.xyFactor
+		zFactor = self.zFactor
 
 		if not geoscn.hasCRS: #if not geoscn.isGeoref:
 			try:
@@ -531,7 +586,7 @@ class IMPORTGIS_OT_shapefile(Operator):
 			#Get extrusion offset
 			if self.fieldExtrudeName:
 				try:
-					offset = float(record[extrudeFieldIdx])
+					offset = float(record[extrudeFieldIdx]) * zFactor
 				except Exception as e:
 					log.warning('Cannot extract extrusion value for feature {} : {}'.format(i, e))
 					offset = 0 #null values will be set to zero
@@ -554,26 +609,26 @@ class IMPORTGIS_OT_shapefile(Operator):
 				for k, pt in enumerate(pts[idx1:idx2]):
 
 					if self.elevSource == 'OBJ':
-						rcHit = rayCaster.rayCast(x=pt[0]-dx, y=pt[1]-dy)
+						rcHit = rayCaster.rayCast(x=(pt[0] - dx) * xyFactor, y=(pt[1] - dy) * xyFactor)
 						z = rcHit.loc.z #will be automatically set to zero if not rcHit.hit
 
 					elif self.elevSource == 'FIELD':
 						try:
-							z = float(record[zFieldIdx])
+							z = float(record[zFieldIdx]) * zFactor
 						except Exception as e:
 							log.warning('Cannot extract elevation value for feature {} : {}'.format(i, e))
 							z = 0 #null values will be set to zero
 
 					elif shpType[-1] == 'Z' and self.elevSource == 'GEOM':
-						z = shape.z[idx1:idx2][k]
+						z = shape.z[idx1:idx2][k] * zFactor
 
 					else:
 						z = 0
 
 					geom.append((pt[0], pt[1], z))
 
-				#Shift coords
-				geom = [(pt[0]-dx, pt[1]-dy, pt[2]) for pt in geom]
+				#Shift coords and scale X/Y to meters
+				geom = [((pt[0] - dx) * xyFactor, (pt[1] - dy) * xyFactor, pt[2]) for pt in geom]
 
 
 				# BUILD BMESH
@@ -733,6 +788,8 @@ class IMPORTGIS_OT_shapefile(Operator):
 		#Adjust grid size
 		if prefs.adjust3Dview:
 			bbox.shift(-dx, -dy) #convert shapefile bbox in 3d view space
+			if xyFactor != 1.0:
+				bbox = BBOX(bbox.xmin * xyFactor, bbox.ymin * xyFactor, bbox.xmax * xyFactor, bbox.ymax * xyFactor)
 			adjust3Dview(context, bbox)
 
 
