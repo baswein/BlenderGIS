@@ -21,7 +21,7 @@ from ..core.utils import perf_clock
 from .utils import adjust3Dview, getBBOX, DropToGround
 from .utils import UNIT_ITEMS, getImportUnitFactors, drawUnitConversionLayout
 
-PKG, SUBPKG = __package__.split('.', maxsplit=1)
+PKG, SUBPKG = __package__.rsplit('.', maxsplit=1)
 
 featureType={
 0:'Null',

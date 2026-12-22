@@ -50,7 +50,7 @@ from bpy_extras.io_utils import ImportHelper #helper class defines filename and 
 from bpy.props import StringProperty, BoolProperty, EnumProperty, IntProperty, FloatProperty
 from bpy.types import Operator
 
-PKG, SUBPKG = __package__.split('.', maxsplit=1)
+PKG, SUBPKG = __package__.rsplit('.', maxsplit=1)
 
 
 def _getRasterSubBox(obj, geoscn, xyFactor, rprjToRaster=None):
