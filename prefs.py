@@ -74,13 +74,17 @@ class BGIS_OT_pref_show(Operator):
 	bl_options = {'INTERNAL'}
 
 	def execute(self, context):
-		addon_utils.modules_refresh()
-		context.preferences.active_section = 'ADDONS'
-		bpy.data.window_managers["WinMan"].addon_search = bl_info['name']
-		#bpy.ops.wm.addon_expand(module=PKG)
-		mod = addon_utils.addons_fake_modules.get(PKG)
-		mod.bl_info['show_expanded'] = True
-		bpy.ops.screen.userpref_show('INVOKE_DEFAULT')
+		if hasattr(bpy.ops.preferences, "addon_show"):
+			bpy.ops.preferences.addon_show(module=PKG)
+		else:
+			addon_utils.modules_refresh()
+			context.preferences.active_section = 'ADDONS'
+			bpy.data.window_managers["WinMan"].addon_search = bl_info['name']
+			#bpy.ops.wm.addon_expand(module=PKG)
+			mod = addon_utils.addons_fake_modules.get(PKG)
+			if mod is not None:
+				mod.bl_info['show_expanded'] = True
+			bpy.ops.screen.userpref_show('INVOKE_DEFAULT')
 		return {'FINISHED'}
 
 
